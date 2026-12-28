@@ -31,6 +31,12 @@ These run two copies of the app’s headless probe against one Mac’s own Ether
 
 `EtherLink --layout-check` reads macOS’s actual layouts: every printable character on the current layout (267 on a US layout) resolves back to a key that types it, and all 98 main-keyboard characters of a US layout type the same character through the German QWERTZ layout (for example z on key 16, @ as Option-L).
 
+## CPU use
+
+Up to v0.4.3, every batch of forwarded input redrew the settings window and menu bar item on the receiving Mac: the heartbeat count was reassigned for each batch, and `@Published` notifies even when the value is unchanged. Bursts of 40–80% of one core were seen in use. v0.4.4 updates the count only when it changes and shows it in its own view.
+
+With the settings window driven by the same simulated load (125 batches a second), CPU fell from 40.8% to 0.4%. That covers the window only, not the menu bar item, the network or event posting. Connected with no input arriving, the installed app went from about 4–7% to about 0.7%.
+
 ## Confirmed on the two-Mac desk
 
 - Pairing over the selected Ethernet adapter with Wi-Fi enabled.
@@ -44,6 +50,7 @@ These run two copies of the app’s headless probe against one Mac’s own Ether
 
 ## Not yet verified on hardware
 
+- v0.4.4 CPU use on the receiving Mac while it is controlled from the other Mac.
 - Behaviour under sustained fast input (drag and scroll coalescing under real load), and latency.
 - The menu bar controls and window-close behaviour introduced in v0.3.3.
 - v0.4.1 push levels and corner exclusion by feel, and whether the LG reports the same identity to both Macs in PBP mode (automatic detection).

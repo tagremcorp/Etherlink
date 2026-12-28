@@ -89,6 +89,12 @@ struct MenuBarMenu: View {
     }
 }
 
+/// Observes only the heartbeat count, so its once-a-second change does not redraw the window.
+struct HeartbeatLabel: View {
+    @ObservedObject var heartbeats: HeartbeatCounter
+    var body: some View { Text("Heartbeats received: \(heartbeats.count)").font(.callout) }
+}
+
 struct SetupView: View {
     @ObservedObject var session: LinkSession
     @ObservedObject var input: InputController
@@ -290,7 +296,7 @@ struct SetupView: View {
                             .foregroundStyle(session.authenticated ? .green : .primary)
                         if session.reconnecting { Text("Retrying over the selected Ethernet adapter every five seconds. Cancel stops retries.").foregroundStyle(.secondary) }
                         Text(session.pathDescription).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-                        Text("Heartbeats received: \(session.received)").font(.callout)
+                        HeartbeatLabel(heartbeats: session.heartbeats)
                         Text("Cable test: connect both Macs, leave Wi-Fi on, then unplug Ethernet. The connection must stop. When auto-reconnect is enabled, reconnect the cable and the apps will reconnect over Ethernet automatically. Disconnect stops automatic retries.").font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }

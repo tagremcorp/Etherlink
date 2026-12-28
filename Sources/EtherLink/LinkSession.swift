@@ -5,11 +5,20 @@ import Combine
 import AppKit
 import LinkCore
 
+/// The heartbeat count changes every second. It is separate from LinkSession so that only the line
+/// showing it redraws, not every view observing the session.
+final class HeartbeatCounter: ObservableObject {
+    @Published private(set) var count: UInt64 = 0
+    /// @Published notifies on every assignment, even of an equal value, and this runs for each
+    /// batch of forwarded input.
+    func update(_ value: UInt64) { if count != value { count = value } }
+}
+
 /// Published setup state is serialized on the main queue; ConnectionIO owns independent socket traffic.
 final class LinkSession: ObservableObject {
     @Published private(set) var status = "Disconnected"
     @Published private(set) var pathDescription = "No established connection"
-    @Published private(set) var received: UInt64 = 0
+    let heartbeats = HeartbeatCounter()
     @Published private(set) var running = false
     @Published private(set) var reconnecting = false
     @Published private(set) var authenticated = false
@@ -19,6 +28,7 @@ final class LinkSession: ObservableObject {
     private let monitor = NWPathMonitor()
     private(set) var discoveryStatus = "Waiting for Network.framework"
     private var discoveryTimer: DispatchSourceTimer?
+    private var lastDiscovery: TimeInterval = -.infinity
     private var resolver: NWConnection?
     private var listener: NWListener?
     private var connectionIO: ConnectionIO?
@@ -59,6 +69,9 @@ final class LinkSession: ObservableObject {
         discoveryTimer.schedule(deadline: .now() + 2, repeating: 2)
         discoveryTimer.setEventHandler { [weak self] in
             guard let self else { return }
+            // While connected, ConnectionIO checks the selected address every second, so this
+            // scan only keeps the adapter list current.
+            if self.authenticated, ProcessInfo.processInfo.systemUptime - self.lastDiscovery < 30 { return }
             self.refreshAdapters(self.monitor.currentPath)
         }
         self.discoveryTimer = discoveryTimer
@@ -71,6 +84,7 @@ final class LinkSession: ObservableObject {
         timer?.cancel(); connectionIO?.cancel(); listener?.cancel()
     }
     private func refreshAdapters(_ path: NWPath) {
+        lastDiscovery = ProcessInfo.processInfo.systemUptime
         let discovered = Adapter.discover(path)
         if discovered != adapters { adapters = discovered }
         discoveryStatus = "Path: \(path.status); interfaces: \(path.availableInterfaces.map { "\($0.name):\($0.type)" }); addresses: \(Adapter.addresses())"
@@ -252,7 +266,7 @@ final class LinkSession: ObservableObject {
         io.onMessages = { [weak self] messages, count in
             DispatchQueue.main.async {
                 guard let self, self.generation == token else { return }
-                self.received = count; self.onHeartbeat?(count)
+                self.heartbeats.update(count); self.onHeartbeat?(count)
                 do { for message in messages { try self.input.receive(message) } }
                 catch { self.stop("Protocol rejected: \(error.localizedDescription)", allowReconnect: false) }
             }
@@ -304,7 +318,7 @@ final class LinkSession: ObservableObject {
         connectionIO?.cancel(); connectionIO = nil
         listener?.cancel(); listener = nil
         running = false; authenticated = false; selected = nil; listenerReady = false
-        received = 0
+        heartbeats.update(0)
         pathDescription = "No established connection"
         if let reason { report(reason) }
         if allowReconnect { scheduleReconnect() }
