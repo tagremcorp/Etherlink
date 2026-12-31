@@ -67,6 +67,9 @@ final class InputController: ObservableObject {
     private var resumeAfterSecure: TimeInterval?
     /// Secure input that ends within this long after taking control back is treated as a blip.
     static let secureResumeWindow: TimeInterval = 60
+    /// Keyboard Mac: when control last went back to the other Mac by itself after secure input.
+    /// The switching shortcut pressed just after that was meant to get there too, not to come back.
+    private var lastAutoResume: TimeInterval = -.infinity
     private var paired = false
     private var pending = false
     private var controlRequest = UUID()
@@ -297,6 +300,7 @@ final class InputController: ObservableObject {
             if let since = resumeAfterSecure, ProcessInfo.processInfo.systemUptime - since < Self.secureResumeWindow,
                !remote, !pending, paired, roleConfirmed, enabled {
                 resumeAfterSecure = nil
+                lastAutoResume = ProcessInfo.processInfo.systemUptime
                 toggle(why: "secure input ended")
                 record("Control resumed on \(peerName) after secure input ended")
                 return
@@ -580,7 +584,10 @@ final class InputController: ObservableObject {
         let switching = keyboardMac && switchShortcut.matches(keyCode: key, modifiers: modifiers)
         if type == .keyDown, emergency || switching {
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-                if emergency { returnLocal(why: "Control–Option–Escape") } else { toggle(why: "the switching shortcut") }
+                if emergency { returnLocal(why: "Control–Option–Escape") }
+                else if (remote || pending), ProcessInfo.processInfo.systemUptime - lastAutoResume < 2 {
+                    // Already on its way to the other Mac by itself: this press asked for the same thing.
+                } else { toggle(why: "the switching shortcut") }
             }
             suppressedKeys.insert(key); return nil
         }
