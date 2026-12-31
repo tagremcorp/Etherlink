@@ -6,7 +6,7 @@
 
 EtherLink is a native macOS app that forwards keyboard and mouse input from one Mac to another over a cable you choose. Both Macs keep their own Wi-Fi and internet access. EtherLink never falls back to Wi-Fi, never changes routes or network settings, and only talks to the other Mac through the Ethernet adapter and address you select.
 
-> **Status: working prototype (v0.4.4).** Shortcut and screen-edge switching, keyboard, mouse, dragging and scrolling work between two Macs. See [Limitations](#limitations).
+> **Status: working prototype (v0.4.5).** Shortcut and screen-edge switching, keyboard, mouse, dragging and scrolling work between two Macs. See [Limitations](#limitations).
 
 ## Why it exists
 
@@ -23,12 +23,13 @@ The monitor is the reference setup, not a requirement. EtherLink works with any 
 - **Automatic reconnection** every five seconds over the selected adapter, after cable unplug, sleep or app restart.
 - **Stays awake while in use.** macOS does not count forwarded input as activity, so the receiving Mac would sleep and lock while you use it. EtherLink keeps its display awake while you control it and, optionally, while you work at the keyboard Mac. A padlock in the menu bar shows when the other Mac is locked.
 - **One coordinated keyboard source.** On first connection both Macs ask which one has the keyboard and mouse; answer on either screen and the pair agrees on exactly one source.
-- **Screen-edge switching.** Push the pointer against the edge facing the other Mac to move there, at the matching height, and push against the facing edge on the other Mac to come back. On a Mac with several displays, only the edge of the display next to the other Mac switches: EtherLink picks the monitor both Macs are plugged into when it can, or you choose it. A brief brush, a pointer thrown at the menu bar or Dock, and the corners of the edge never switch.
+- **Screen-edge switching.** Push the pointer against the edge facing the other Mac to move there, at the matching height, and push against the facing edge on the other Mac to come back. On a Mac with several displays, only the edge of the display next to the other Mac switches: EtherLink picks the monitor both Macs are plugged into when it can, or you choose it. A brief brush, a pointer thrown at the menu bar or Dock, and the corners of the edge never switch. A top edge with the menu bar on it needs a longer, straight push, so reaching for a menu does not switch.
 - **Shortcut switching.** Control–Option–F8 by default (or record your own). **Control–Option–Escape** always returns control to the keyboard Mac.
 - **Keyboard layouts just work.** Each key types the character it shows on the keyboard Mac, even if the other Mac uses a different layout (for example US and German), and shortcuts like ⌘Z follow the character.
 - **Full input forwarding:** keys, modifiers, mouse movement, all buttons, dragging and two-axis scrolling, including trackpad momentum. You can type into password fields on the receiving Mac.
 - **Safe failure.** If the link drops, local control returns immediately and any held keys or buttons are released. A heartbeat watchdog catches silent failures within five seconds.
 - **Menu bar icon** with status, switching, sharing on/off and quit. Closing the window keeps EtherLink running.
+- **Switch history.** Every change of control is recorded with its reason (shortcut, screen edge, lost connection, secure input and so on): the last one in the menu, the last 20 under **Recent control changes** in the window, and all of them in the system log (`log show --last 1d --predicate 'subsystem == "local.EtherLink"'`). Keystrokes are never logged.
 - While you control the other Mac, the local pointer is hidden and held at the right-hand edge of the desktop so it does not wander across your displays. Hiding the pointer from a background app uses a window-server setting that is not part of the public macOS SDK; if a macOS version drops it, the pointer stays visible at that edge.
 
 ## Requirements
@@ -70,7 +71,7 @@ If a Keychain prompt appears after an update, choose **Always Allow** so EtherLi
 
 ## Limitations
 
-- **Screen edges:** one side and one display per Mac are configured per pair. Automatic display detection relies on both Macs reporting the same monitor identity, which a monitor may not do on every input; choose the display by hand if it does not. Top and bottom edges need a longer push than the sides. Crossing is blocked while a mouse button is held, so drags do not carry between Macs.
+- **Screen edges:** one side and one display per Mac are configured per pair. Automatic display detection relies on both Macs reporting the same monitor identity, which a monitor may not do on every input; choose the display by hand if it does not. Top and bottom edges need a longer push than the sides, and a top edge with the menu bar longer still: about a second of straight upward push on Medium, with no switch for 1.5 seconds after a click. Crossing is blocked while a mouse button is held, so drags do not carry between Macs.
 - **Keyboard layouts:** dead-key accents (such as Option-E then E on a US layout) are sent as the accent character and may not combine on the other Mac. Characters the other layout cannot type are sent as text, except with ⌘ or Control held.
 - **Password fields on the keyboard Mac:** while one is focused (or Terminal’s *Secure Keyboard Entry* is on), macOS hides keystrokes from all apps, so control stays local until it ends. EtherLink tells you which app holds secure input. Typing into password fields on the receiving Mac works.
 - **Login window, lock screen and FileVault:** not supported. macOS ignores synthetic input from apps there, and FileVault unlocks before any app runs, so use that Mac’s own keyboard, Touch ID or Apple Watch. EtherLink tells you when the other Mac is locked. To avoid getting locked out, leave **Keep this Mac awake while the keyboard Mac is in use** on, and consider a longer delay in System Settings → Lock Screen.

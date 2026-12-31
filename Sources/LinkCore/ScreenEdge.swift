@@ -13,6 +13,10 @@ public enum ScreenSide: String, Codable, CaseIterable {
     public func pressure(dx: Double, dy: Double) -> Double {
         switch self { case .left: return -dx; case .right: return dx; case .top: return -dy; case .bottom: return dy }
     }
+    /// Pointer motion along this edge rather than toward it.
+    public func sideways(dx: Double, dy: Double) -> Double {
+        switch self { case .left, .right: return abs(dy); case .top, .bottom: return abs(dx) }
+    }
 }
 
 public enum EdgeGeometry {
@@ -73,23 +77,32 @@ public struct EdgePush {
     public let threshold: Double
     public let window: TimeInterval
     public let dwell: TimeInterval
+    /// Movement along the edge during one contact that cancels the push (nil = no limit). Someone
+    /// sliding along the menu bar is choosing a menu, not heading for the other Mac.
+    public let sidewaysLimit: Double?
     /// A pause longer than this between movements ends the contact with the edge.
     public static let contactGap: TimeInterval = 0.25
     private var contact: TimeInterval?
     private var last: TimeInterval = -.infinity
+    private var travelled = 0.0
     private var samples: [(time: TimeInterval, amount: Double)] = []
-    public init(threshold: Double = 40, window: TimeInterval = 0.35, dwell: TimeInterval = 0) {
-        self.threshold = threshold; self.window = window; self.dwell = dwell
+    public init(threshold: Double = 40, window: TimeInterval = 0.35, dwell: TimeInterval = 0, sidewaysLimit: Double? = nil) {
+        self.threshold = threshold; self.window = window; self.dwell = dwell; self.sidewaysLimit = sidewaysLimit
     }
 
-    /// Adds pointer motion toward the edge. Returns true once enough has built up.
-    public mutating func push(_ amount: Double, now: TimeInterval) -> Bool {
-        guard amount.isFinite else { return false }
+    /// Adds pointer motion toward the edge, and along it. Returns true once enough has built up.
+    public mutating func push(_ amount: Double, sideways: Double = 0, now: TimeInterval) -> Bool {
+        guard amount.isFinite, sideways.isFinite else { return false }
         if amount < 0 { reset(); return false }
         if now - last > Self.contactGap { reset() }
         last = now
         let began = contact ?? now
         contact = began
+        travelled += abs(sideways)
+        if let sidewaysLimit, travelled > sidewaysLimit {
+            // Start over from here: the push has to be made again, straight at the edge.
+            reset(); contact = now; last = now; return false
+        }
         guard now - began >= dwell else { return false }
         samples.append((now, amount))
         samples.removeAll { now - $0.time > window }
@@ -97,7 +110,7 @@ public struct EdgePush {
         reset()
         return true
     }
-    public mutating func reset() { samples.removeAll(keepingCapacity: true); contact = nil; last = -.infinity }
+    public mutating func reset() { samples.removeAll(keepingCapacity: true); contact = nil; last = -.infinity; travelled = 0 }
 }
 
 /// How hard the pointer must be pushed against the edge. Top and bottom edges need more, because
@@ -113,6 +126,21 @@ public enum EdgePushLevel: String, Codable, CaseIterable {
         case .firm: return vertical ? EdgePush(threshold: 200, dwell: 0.35) : EdgePush(threshold: 120, dwell: 0.15)
         }
     }
+
+    /// A top edge with the menu bar on it. Reaching up for a menu is the usual reason to push
+    /// there, so the push is longer and firmer than at other edges, and must go straight up:
+    /// sliding along the menu bar starts it over.
+    public var menuBarPush: EdgePush {
+        switch self {
+        case .light: return EdgePush(threshold: 150, window: 0.5, dwell: 0.35, sidewaysLimit: EdgePushLevel.menuBarSideways)
+        case .medium: return EdgePush(threshold: 250, window: 0.5, dwell: 0.5, sidewaysLimit: EdgePushLevel.menuBarSideways)
+        case .firm: return EdgePush(threshold: 350, window: 0.6, dwell: 0.7, sidewaysLimit: EdgePushLevel.menuBarSideways)
+        }
+    }
+    public static let menuBarSideways = 40.0
+    /// After a click, a push against the menu bar is ignored for this long: the click was
+    /// probably on a menu, and the pointer is still up there choosing an item.
+    public static let menuBarClickQuiet: TimeInterval = 1.5
 }
 
 extension EdgeGeometry {

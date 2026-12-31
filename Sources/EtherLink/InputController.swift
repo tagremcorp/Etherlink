@@ -3,6 +3,7 @@ import ApplicationServices
 import Carbon
 import Combine
 import LinkCore
+import os
 
 /// Display layout changes refresh the cached bounds used to clamp injected pointer motion.
 private let displayReconfigured: CGDisplayReconfigurationCallBack = { _, flags, info in
@@ -20,6 +21,13 @@ struct DisplayInfo: Equatable, Identifiable {
     let bounds: CGRect
     var id: String { key }
     var choice: DisplayChoice { DisplayChoice(key: key, identity: identity) }
+}
+
+/// One change of which Mac the keyboard and mouse control, and why.
+struct ControlChange: Identifiable, Equatable {
+    let id = UUID()
+    let time: Date
+    let text: String
 }
 
 /// Core Graphics capture/injection stays on the main run loop. No keystrokes are logged.
@@ -47,6 +55,11 @@ final class InputController: ObservableObject {
     @Published private(set) var accessibilityGranted = false
     @Published private(set) var monitoringGranted = false
     @Published private(set) var secureInputActive = false
+    /// The most recent control changes on this Mac, newest first, with the reason for each.
+    @Published private(set) var recentChanges: [ControlChange] = []
+    private let changeLog = Logger(subsystem: "local.EtherLink", category: "control")
+    /// Receiving Mac: when the last forwarded click arrived (a menu may be open at the menu bar).
+    private var lastClick: TimeInterval = -.infinity
     private var paired = false
     private var pending = false
     private var controlRequest = UUID()
@@ -62,9 +75,9 @@ final class InputController: ObservableObject {
     private var parkedCursor = CGPoint.zero
     private var permissionTimer: Timer?
     /// Keyboard Mac: the side of this Mac's desktop where the other Mac's screen sits (nil = off).
-    var edgeSide: ScreenSide? { didSet { edgePush = pushLevel.push(for: edgeSide ?? .right); resolveSharedDisplay() } }
+    var edgeSide: ScreenSide? { didSet { resetEdgePushes(); resolveSharedDisplay() } }
     /// How firm a push against the edge switches control, on this Mac and for the return.
-    var pushLevel = EdgePushLevel.medium { didSet { edgePush = pushLevel.push(for: edgeSide ?? .right) } }
+    var pushLevel = EdgePushLevel.medium { didSet { resetEdgePushes() } }
     /// The display next to the other Mac's screen, when chosen by hand (nil = detect automatically).
     var edgeDisplayChoice: DisplayChoice? { didSet { resolveSharedDisplay() } }
     @Published private(set) var displays: [DisplayInfo] = []
@@ -84,8 +97,12 @@ final class InputController: ObservableObject {
     var translateLayouts = true
     private lazy var layout = KeyboardLayout()
     private var edgePush = EdgePushLevel.medium.push(for: .right)
-    /// Receiving Mac: the push that returns control, set up when control arrives.
+    /// Keyboard Mac: the push used instead when the edge is the top of a display with a menu bar.
+    private var edgeMenuPush = EdgePushLevel.medium.menuBarPush
+    /// Receiving Mac: the push that returns control, set up when control arrives, and its
+    /// menu-bar version for a top edge.
     private var returnPush = EdgePushLevel.medium.push(for: .left)
+    private var returnMenuPush = EdgePushLevel.medium.menuBarPush
     private var lastSwitch: TimeInterval = 0
     /// Keyboard Mac: the display the pointer left from, so an edge return lands back there.
     private var crossDisplay: CGRect?
@@ -241,7 +258,7 @@ final class InputController: ObservableObject {
         pingActivity()
         guard sharingRequested else { return }
         if !accessibilityGranted || !monitoringGranted {
-            if enabled { removeTap() }
+            if enabled { removeTap(why: "Accessibility or Input Monitoring permission was lost") }
             let missing = [accessibilityGranted ? nil : "Accessibility", monitoringGranted ? nil : "Input Monitoring"].compactMap { $0 }.joined(separator: " and ")
             setStatus("Waiting for \(missing). Enable EtherLink in Privacy & Security. Sharing will start automatically when macOS reports access. If both toggles are already on, their entries may belong to an older build: remove EtherLink from both lists with the minus button, add /Applications/EtherLink.app with the plus button, then reopen it.")
             return
@@ -250,7 +267,7 @@ final class InputController: ObservableObject {
         // event tap, so they would go to the local app instead of the other Mac. The receiving Mac
         // can still type into its own password fields, because posted events are not blocked.
         if secureInputActive && keyboardMac {
-            if remote || pending { returnLocal() }
+            if remote || pending { returnLocal(why: "secure input turned on in \(SystemState.secureInputOwner() ?? "another app") on this Mac") }
             secureNotice = true
             setStatus("Secure input is on in \(SystemState.secureInputOwner() ?? "another app") on this Mac, so macOS hides its keystrokes. Control stays here until it ends: leave the password field, or turn off Secure Keyboard Entry in Terminal’s menu.")
         } else if secureNotice {
@@ -275,8 +292,8 @@ final class InputController: ObservableObject {
         status = roleConfirmed ? (keyboardMac ? "Ready. Your switching shortcut changes control; Control–Option–Escape returns here." : "Ready to receive input from the Keyboard Mac.") : "Permissions ready. Choose the keyboard and mouse source on either Mac."
     }
 
-    private func removeTap() {
-        returnLocal()
+    private func removeTap(why: String) {
+        returnLocal(why: why)
         if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil; source = nil; enabled = false
@@ -285,13 +302,13 @@ final class InputController: ObservableObject {
         sharingRequested = false
         UserDefaults.standard.set(false, forKey: "sharingRequested")
         permissionTimer?.invalidate(); permissionTimer = nil
-        removeTap()
+        removeTap(why: "sharing was disabled")
         status = "Sharing disabled. Keyboard and mouse control this Mac."
     }
     /// Restore input on app exit without forgetting the user's enable choice.
     func terminate() {
         permissionTimer?.invalidate(); permissionTimer = nil
-        removeTap()
+        removeTap(why: "EtherLink quit")
         UserDefaults.standard.set(sharingRequested, forKey: "sharingRequested")
     }
     func connected(coordinator: Bool, localAddress: String, peerAddress: String) {
@@ -302,7 +319,8 @@ final class InputController: ObservableObject {
         sendDisplays(); resolveSharedDisplay()
         sendLockState(SystemState.screenLocked)
     }
-    func disconnected() {
+    func disconnected(reason: String? = nil) {
+        if remote || pending || receiving { record("Control returned to \(keyboardMac ? "this Mac" : peerName): the connection ended (\(reason ?? "disconnected"))") }
         paired = false; pending = false
         peerDisplays = []; resolveSharedDisplay()
         if peerLocked { peerLocked = false }
@@ -316,7 +334,7 @@ final class InputController: ObservableObject {
     }
     func requestRoleSetup() {
         guard var roles else { status = "Pair the Macs before choosing the keyboard source."; return }
-        returnLocal(); pauseForRoleSetup()
+        returnLocal(why: "keyboard source setup started"); pauseForRoleSetup()
         let messages = roles.requestSetup(); self.roles = roles; syncRoleUI()
         messages.forEach { send?($0) }
     }
@@ -354,7 +372,10 @@ final class InputController: ObservableObject {
     func receive(_ message: WireMessage) throws {
         if message.kind.isRoleMessage {
             guard var roles else { throw LinkError.invalid("Role setup arrived before connection.") }
-            if [.roleSetupRequest, .rolePrompt, .roleAssignment, .roleCancel].contains(message.kind) { pauseForRoleSetup() }
+            if [.roleSetupRequest, .rolePrompt, .roleAssignment, .roleCancel].contains(message.kind) {
+                if remote || pending || receiving { record("Control returned: keyboard source setup started on \(peerName)") }
+                pauseForRoleSetup()
+            }
             let saved = UserDefaults.standard.dictionary(forKey: "confirmedKeyboardSources") as? [String:String] ?? [:]
             let outgoing = try roles.receive(message, savedSourceID: saved[message.deviceID ?? ""])
             self.roles = roles; syncRoleUI(); outgoing.forEach { send?($0) }
@@ -382,7 +403,8 @@ final class InputController: ObservableObject {
             translatedKeys.removeAll(); lastSwitch = ProcessInfo.processInfo.systemUptime
             receiverEdge = message.edge.flatMap(ScreenSide.init(rawValue:))?.opposite
             if let side = receiverEdge {
-                returnPush = (message.push.flatMap(EdgePushLevel.init(rawValue:)) ?? pushLevel).push(for: side)
+                let level = message.push.flatMap(EdgePushLevel.init(rawValue:)) ?? pushLevel
+                returnPush = level.push(for: side); returnMenuPush = level.menuBarPush
             }
             // The pointer arrives on the display next to the keyboard Mac, when that is known.
             if let side = receiverEdge, let position = message.position,
@@ -390,6 +412,7 @@ final class InputController: ObservableObject {
                 moveInjectedPointer(to: EdgeGeometry.point(on: display, side: side, position: position))
             }
             status = "Receiving keyboard and mouse. Control–Option–Escape returns control to the Keyboard Mac."
+            record("\(peerName) took control" + (message.edge != nil && message.position != nil ? " through its screen edge" : ""))
             var granted = WireMessage(.granted)
             if SystemState.screenLocked {
                 granted.reason = "\(localName) is locked. macOS may ignore forwarded typing at the lock screen; unlock it with its own keyboard, Touch ID or Apple Watch."
@@ -399,6 +422,7 @@ final class InputController: ObservableObject {
             guard roleConfirmed, keyboardMac, pending, enabled else { send?(.init(.releaseControl)); return }
             pending = false; remote = true; lastSwitch = ProcessInfo.processInfo.systemUptime
             savedCursor = CGEvent(source: nil)?.location ?? .zero
+            record("Controlling \(peerName)" + (crossDisplay != nil ? " (through the screen edge)" : " (shortcut or button)"))
             releaseLocalModifiers()
             parkCursor()
             status = message.reason ?? "Controlling \(peerName). Control–Option–Escape always returns here."
@@ -407,6 +431,7 @@ final class InputController: ObservableObject {
             status = message.reason ?? "Other Mac is not ready. Click Enable sharing there and grant Accessibility and Input Monitoring."
         case .releaseControl:
             guard !keyboardMac else { return }
+            if receiving { record("\(peerName) took control back: \(message.reason ?? "no reason given (older version)")") }
             releaseInjected(); receiving = false; status = "Ready to receive input."
         case .returnControl:
             guard keyboardMac else { return }
@@ -415,7 +440,12 @@ final class InputController: ObservableObject {
                let display = crossDisplay ?? sharedBounds ?? EdgeGeometry.extremeDisplay(side: side, displays: displayBounds) {
                 savedCursor = EdgeGeometry.point(on: display, side: side, position: position)
             }
-            returnLocal()
+            // Recorded here with the other Mac's reason; nothing is sent back.
+            let active = remote || pending
+            if active { record("\(peerName) returned control: \(message.reason ?? "no reason given (older version)")") }
+            pending = false; resetEdgePushes(); lastSwitch = ProcessInfo.processInfo.systemUptime
+            restoreCursor()
+            if enabled { status = "Keyboard and mouse control this Mac." }
         case .input:
             guard roleConfirmed, !keyboardMac, receiving, enabled, let input = message.input else { return }
             wake.noteActivity()
@@ -423,8 +453,8 @@ final class InputController: ObservableObject {
         default: break
         }
     }
-    func toggle(edgePosition: Double? = nil) {
-        if remote || pending { returnLocal(); return }
+    func toggle(edgePosition: Double? = nil, why: String = "the Switch button or menu") {
+        if remote || pending { returnLocal(why: why); return }
         guard roleConfirmed, keyboardMac, paired, enabled else {
             status = "Pair both Macs, choose the keyboard source on either screen, and enable sharing on both before switching."; return
         }
@@ -444,18 +474,32 @@ final class InputController: ObservableObject {
             // Only the request that armed this timer may time out; a later request has its own.
             guard let self, self.pending, self.controlRequest == request else { return }
             self.pending = false; self.send?(.init(.releaseControl))
+            self.record("\(self.peerName) did not accept control within 3 seconds")
             self.status = "The Other Mac did not accept control. Check Enable sharing and permissions there."
         }
     }
-    func returnLocal(edgePosition: Double? = nil) {
-        pending = false; edgePush.reset(); returnPush.reset(); lastSwitch = ProcessInfo.processInfo.systemUptime
-        if keyboardMac { if paired { send?(.init(.releaseControl)) }; restoreCursor() }
-        else {
+    /// Hands control back to the keyboard Mac. `why` says what caused it; it is shown in the window,
+    /// written to the system log, and sent to the other Mac so both record the same reason.
+    func returnLocal(edgePosition: Double? = nil, why: String) {
+        let active = remote || pending || receiving
+        pending = false; resetEdgePushes(); lastSwitch = ProcessInfo.processInfo.systemUptime
+        if keyboardMac {
+            var message = WireMessage(.releaseControl); message.reason = String(why.prefix(240))
+            if paired { send?(message) }; restoreCursor()
+        } else {
             releaseInjected(); receiving = false; receiverEdge = nil
-            var message = WireMessage(.returnControl); message.position = edgePosition
+            var message = WireMessage(.returnControl); message.position = edgePosition; message.reason = String(why.prefix(240))
             if paired { send?(message) }
         }
+        if active { record("Control returned to \(keyboardMac ? "this Mac" : peerName): \(why)") }
         if enabled { status = keyboardMac ? "Keyboard and mouse control this Mac." : "Ready to receive input." }
+    }
+    /// Notes a control change in the window's list and in the system log (Console, or
+    /// `log show --predicate 'subsystem == "local.EtherLink"'`). Never called per input event.
+    func record(_ text: String) {
+        changeLog.notice("\(text, privacy: .public)")
+        recentChanges.insert(ControlChange(time: Date(), text: text), at: 0)
+        if recentChanges.count > 20 { recentChanges.removeLast(recentChanges.count - 20) }
     }
     /// Hides the local pointer and holds it at a resting spot while the other Mac is controlled.
     /// An event tap sees each movement only after macOS has already moved the pointer, so the
@@ -488,7 +532,7 @@ final class InputController: ObservableObject {
     }
     private func capture(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            returnLocal()
+            returnLocal(why: type == .tapDisabledByTimeout ? "macOS paused input capture because EtherLink did not respond in time" : "macOS paused input capture for secure user input")
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             status = "Input capture was interrupted. Control returned locally."
             return Unmanaged.passUnretained(event)
@@ -506,12 +550,15 @@ final class InputController: ObservableObject {
         let switching = keyboardMac && switchShortcut.matches(keyCode: key, modifiers: modifiers)
         if type == .keyDown, emergency || switching {
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-                if emergency { returnLocal() } else { toggle() }
+                if emergency { returnLocal(why: "Control–Option–Escape") } else { toggle(why: "the switching shortcut") }
             }
             suppressedKeys.insert(key); return nil
         }
         if type == .keyUp, suppressedKeys.remove(key) != nil { return nil }
         if type == .mouseMoved, keyboardMac, !remote, !pending { checkEdgeCrossing(event) }
+        if keyboardMac, !remote, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(type) {
+            lastClick = ProcessInfo.processInfo.systemUptime; edgeMenuPush.reset()
+        }
         guard keyboardMac, remote else { return Unmanaged.passUnretained(event) }
         var p = InputPacket(kind: .move)
         p.key = key; p.flags = event.flags.rawValue
@@ -556,14 +603,20 @@ final class InputController: ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastSwitch > 0.5,
               let display = switchingEdgeDisplay(at: event.location, side: side) else {
-            edgePush.reset(); return
+            edgePush.reset(); edgeMenuPush.reset(); return
         }
         let position = EdgeGeometry.position(of: event.location, on: display, side: side)
-        guard !EdgeGeometry.inCorner(position) else { edgePush.reset(); return }
-        let pressure = side.pressure(dx: event.getDoubleValueField(.mouseEventDeltaX), dy: event.getDoubleValueField(.mouseEventDeltaY))
-        guard edgePush.push(pressure, now: now) else { return }
+        guard !EdgeGeometry.inCorner(position) else { edgePush.reset(); edgeMenuPush.reset(); return }
+        let dx = event.getDoubleValueField(.mouseEventDeltaX), dy = event.getDoubleValueField(.mouseEventDeltaY)
+        let menuBar = side == .top && hasMenuBar(display)
+        if menuBar {
+            guard now - lastClick > EdgePushLevel.menuBarClickQuiet else { edgeMenuPush.reset(); return }
+            guard edgeMenuPush.push(side.pressure(dx: dx, dy: dy), sideways: side.sideways(dx: dx, dy: dy), now: now) else { return }
+        } else {
+            guard edgePush.push(side.pressure(dx: dx, dy: dy), now: now) else { return }
+        }
         crossDisplay = display
-        toggle(edgePosition: position)
+        toggle(edgePosition: position, why: "the screen edge")
     }
     /// Receiving Mac: moves its pointer, with a move event so apps update hover state.
     private func moveInjectedPointer(to point: CGPoint) {
@@ -619,6 +672,7 @@ final class InputController: ObservableObject {
             }
         case .buttonDown, .buttonUp:
             let down = p.kind == .buttonDown
+            if down { lastClick = ProcessInfo.processInfo.systemUptime; returnMenuPush.reset() }
             let type: CGEventType = p.button == 0 ? (down ? .leftMouseDown : .leftMouseUp) : (p.button == 1 ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .otherMouseDown : .otherMouseUp))
             event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: CGMouseButton(rawValue: UInt32(p.button)) ?? .center)
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(p.clicks))
@@ -662,16 +716,32 @@ final class InputController: ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         guard receiving, let side = receiverEdge, now - lastSwitch > 0.5,
               let display = switchingEdgeDisplay(at: target, side: side) else {
-            returnPush.reset(); return false
+            returnPush.reset(); returnMenuPush.reset(); return false
         }
         let position = EdgeGeometry.position(of: target, on: display, side: side)
-        guard !EdgeGeometry.inCorner(position) else { returnPush.reset(); return false }
-        guard returnPush.push(side.pressure(dx: p.dx, dy: p.dy), now: now) else { return false }
+        guard !EdgeGeometry.inCorner(position) else { returnPush.reset(); returnMenuPush.reset(); return false }
+        let menuBar = side == .top && hasMenuBar(display)
+        if menuBar {
+            guard now - lastClick > EdgePushLevel.menuBarClickQuiet else { returnMenuPush.reset(); return false }
+            guard returnMenuPush.push(side.pressure(dx: p.dx, dy: p.dy), sideways: side.sideways(dx: p.dx, dy: p.dy), now: now) else { return false }
+        } else {
+            guard returnPush.push(side.pressure(dx: p.dx, dy: p.dy), now: now) else { return false }
+        }
+        let why = "the pointer was pushed against the \(side.rawValue) edge of \(localName)" + (menuBar ? " (the menu bar)" : "")
         DispatchQueue.main.async { [weak self] in
-            self?.returnLocal(edgePosition: position)
+            self?.returnLocal(edgePosition: position, why: why)
             self?.status = "Control returned to the Keyboard Mac through the screen edge."
         }
         return true
+    }
+    private func resetEdgePushes() {
+        edgePush = pushLevel.push(for: edgeSide ?? .right); edgeMenuPush = pushLevel.menuBarPush
+        returnPush.reset(); returnMenuPush.reset()
+    }
+    /// Whether a display shows the menu bar: every display when each has its own Spaces,
+    /// otherwise only the main display.
+    private func hasMenuBar(_ display: CGRect) -> Bool {
+        NSScreen.screensHaveSeparateSpaces || display == CGDisplayBounds(CGMainDisplayID())
     }
     private func releaseInjected() {
         for release in pressed.drain() { try? inject(release) }

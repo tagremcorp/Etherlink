@@ -12,7 +12,7 @@ What has been tested, how, and what still has not. Hardware results come from th
 - Input packets: physical keycodes, payload validation, held key/modifier/button release on disconnect.
 - Motion coalescing: moves, same-button drags and mid-gesture scrolls merge; keys, clicks and scroll begin/end never do; merged deltas stay within protocol limits.
 - Switching shortcuts: defaults, custom combinations, rejection of plain typing keys and the reserved emergency shortcut.
-- Screen edges: outer-edge detection with three displays (shared edges never cross), edge positions, entry points, corners, and the push: threshold, reset, slow drift, a pointer thrown at the edge, sustained pushes and firmness levels.
+- Screen edges: outer-edge detection with three displays (shared edges never cross), edge positions, entry points, corners, and the push: threshold, reset, slow drift, a pointer thrown at the edge, sustained pushes and firmness levels. At the menu bar: half a second of reaching up does not switch (it did at a plain top edge), sliding along the menu bar never switches, a long straight push does.
 - Shared display: automatic detection from both Macs’ monitor identities, manual choice, a choice whose system ID changed, disconnected and identical monitors, peers that report no displays.
 - Keyboard layouts: swapped letters (QWERTY/QWERTZ), symbols on different keys and modifiers, keypad preference, unmappable characters.
 - New message fields (edge, position, key text, reason, display list, push level, activity, lock state): round trip, validation, and decoding of 0.3.x messages without them.
@@ -51,6 +51,7 @@ With the settings window driven by the same simulated load (125 batches a second
 
 ## Not yet verified on hardware
 
+- v0.4.5 the menu-bar push by feel: that reaching for menus on the receiving Mac no longer returns control, and that a deliberate push up still does. And the control-change history on both Macs.
 - Behaviour under sustained fast input (drag and scroll coalescing under real load), and latency.
 - The menu bar controls and window-close behaviour introduced in v0.3.3.
 - v0.4.1 push levels and corner exclusion by feel, and whether the LG reports the same identity to both Macs in PBP mode (automatic detection).
@@ -65,6 +66,10 @@ With the settings window driven by the same simulated load (125 batches a second
 With ad-hoc signing, every build has a different code hash, so macOS treats each version as a new app. After an update, Accessibility and Input Monitoring toggles stayed on but were rejected (“Failed to match existing code requirement” in the TCC log). Re-adding the app did not help while several copies with the same bundle ID were registered with Launch Services: System Settings saved the grant against an old build.
 
 The fix was to unregister stale copies, reset only EtherLink’s entries with `tccutil reset … local.EtherLink`, re-add `/Applications/EtherLink.app`, and relaunch. From v0.3.2, builds are signed with a fixed self-signed certificate, so the code requirement (`identifier "local.EtherLink" and certificate leaf = …`) no longer changes between versions, and the build scripts unregister their own build copies.
+
+## Lesson learned: the return edge can be the menu bar
+
+With the switching edge at the bottom of the keyboard Mac, the way back is the top of the receiving Mac, where its menu bar is. Moving up to a menu pushed against that edge long enough to return control, so control seemed to go back by itself. Nothing recorded why. From v0.4.5 a top edge with a menu bar needs a longer, straight push and ignores pushes just after a click, and every control change is recorded with its reason on both Macs.
 
 ## Lesson learned: edges belong to a display, not a desktop
 

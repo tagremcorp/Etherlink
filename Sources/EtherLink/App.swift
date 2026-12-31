@@ -66,12 +66,15 @@ struct MenuBarMenu: View {
             Text(input.roleConfirmed ? (input.keyboardMac ? "This Mac is the keyboard source" : "This Mac receives input") : "Keyboard source not chosen")
         }
         if input.peerLocked { Text("\(input.peerName) is locked — unlock it there") }
+        if let last = input.recentChanges.first {
+            Text("\(last.time.formatted(date: .omitted, time: .shortened)) \(last.text)").lineLimit(2)
+        }
         Divider()
         if input.keyboardMac {
             Button(input.remote ? "Return Control to This Mac" : "Switch to \(input.peerName)") { input.toggle() }
                 .disabled(!input.remote && (!input.roleConfirmed || !session.authenticated || !input.enabled))
         } else {
-            Button("Return Control to Keyboard Mac") { input.returnLocal() }.disabled(!input.enabled)
+            Button("Return Control to Keyboard Mac") { input.returnLocal(why: "the Return Control menu item") }.disabled(!input.enabled)
         }
         Button(input.sharingRequested ? "Disable Sharing" : "Enable Sharing") {
             if input.sharingRequested { input.disable() } else { input.enable() }
@@ -261,7 +264,7 @@ struct SetupView: View {
                             Text("Firm").tag(EdgePushLevel.firm.rawValue)
                         }.frame(maxWidth: 360).accessibilityIdentifier("edgePush")
                             .onChange(of: edgePush) { value in input.pushLevel = EdgePushLevel(rawValue: value) ?? .medium }
-                        Text("Set this on the keyboard Mac; it applies in both directions. Top and bottom edges always need a longer push than the sides, because the menu bar and Dock are there.").font(.caption).foregroundStyle(.secondary)
+                        Text("Set this on the keyboard Mac; it applies in both directions. Top and bottom edges always need a longer push than the sides, because the menu bar and Dock are there. At the menu bar it is longer still, must go straight up, and waits a moment after a click.").font(.caption).foregroundStyle(.secondary)
                         Toggle("Match typed characters across keyboard layouts", isOn: $translateLayouts)
                             .onChange(of: translateLayouts) { value in input.translateLayouts = value }
                         Text("Set this on the keyboard Mac. Each key types the character it shows on this Mac’s layout, even if the other Mac uses a different layout, and shortcuts such as ⌘Z follow the character. Turn it off to send physical key positions instead.").font(.caption).foregroundStyle(.secondary)
@@ -273,7 +276,7 @@ struct SetupView: View {
                                 if input.sharingRequested { input.disable() } else { input.enable() }
                             }.accessibilityIdentifier("sharingToggle").accessibilityLabel(input.sharingRequested ? "Disable sharing" : "Enable sharing")
                             Button("Switch computer") { input.toggle() }.disabled(!input.roleConfirmed || !input.keyboardMac || !session.authenticated || !input.enabled)
-                            Button("Return control") { input.returnLocal() }.disabled(!input.enabled)
+                            Button("Return control") { input.returnLocal(why: "the Return control button") }.disabled(!input.enabled)
                         }
                         HStack {
                             Label("Accessibility: \(input.accessibilityGranted ? "allowed" : "needed")", systemImage: input.accessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.circle")
@@ -283,6 +286,17 @@ struct SetupView: View {
                             Button("Request missing permissions") { input.requestPermissions() }
                         }
                         Text(input.status).textSelection(.enabled)
+                        if !input.recentChanges.isEmpty {
+                            DisclosureGroup("Recent control changes (\(input.recentChanges.count))") {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(input.recentChanges) { change in
+                                        Text("\(change.time.formatted(date: .omitted, time: .standard))  \(change.text)")
+                                            .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    Text("Also in the system log: Console, or log show --last 1d --predicate 'subsystem == \"local.EtherLink\"'").font(.caption2).foregroundStyle(.secondary)
+                                }.textSelection(.enabled).padding(.top, 4)
+                            }.accessibilityIdentifier("recentChanges")
+                        }
                         if input.peerLocked {
                             Label("\(input.peerName) is locked. Unlock it with its own keyboard, Touch ID or Apple Watch.", systemImage: "lock.fill").font(.caption).accessibilityIdentifier("peerLocked")
                         }

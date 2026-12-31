@@ -312,7 +312,7 @@ final class LinkSession: ObservableObject {
     private func sendWire(_ message: WireMessage) { connectionIO?.send(message) }
     func stop(_ reason: String? = "Disconnected", allowReconnect: Bool = true) {
         generation = UUID()
-        input.disconnected()
+        input.disconnected(reason: reason)
         resolver?.cancel(); resolver = nil
         timer?.cancel(); timer = nil
         connectionIO?.cancel(); connectionIO = nil

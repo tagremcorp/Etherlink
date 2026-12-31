@@ -52,8 +52,27 @@ extension CoreChecks {
             try check(vertical.threshold > side.threshold && vertical.dwell > side.dwell, "top and bottom edges need a firmer push (\(level.rawValue))")
         }
         try check(EdgePushLevel.firm.push(for: .right).threshold > EdgePushLevel.light.push(for: .right).threshold, "firm is firmer than light")
+        // The menu bar: reaching up for a menu must not return control.
+        func fires(_ push: inout EdgePush, steps: Int, amount: Double = 30, sideways: Double = 0, start: Double) -> Bool {
+            for step in 0..<steps where push.push(amount, sideways: sideways, now: start + Double(step) * 0.05) { return true }
+            return false
+        }
+        var plainTop = EdgePushLevel.medium.push(for: .top), menuReach = EdgePushLevel.medium.menuBarPush
+        try check(fires(&plainTop, steps: 10, start: 50) && !fires(&menuReach, steps: 10, start: 50), "half a second of reaching for a menu switches at a plain top edge but not at the menu bar")
+        var browsing = EdgePushLevel.medium.menuBarPush
+        try check(!fires(&browsing, steps: 60, sideways: 15, start: 60), "sliding along the menu bar while pushing up never switches")
+        var deliberate = EdgePushLevel.medium.menuBarPush
+        try check(fires(&deliberate, steps: 30, start: 70), "a long straight push up through the menu bar switches")
+        var sidestep = EdgePushLevel.medium.menuBarPush
+        _ = fires(&sidestep, steps: 15, start: 80)
+        try check(!sidestep.push(30, sideways: 60, now: 80.75) && !fires(&sidestep, steps: 8, start: 80.8), "a sideways move restarts the menu-bar push")
+        for level in EdgePushLevel.allCases {
+            let top = level.push(for: .top), menu = level.menuBarPush
+            try check(menu.threshold > top.threshold && menu.dwell > top.dwell && menu.sidewaysLimit != nil, "the menu bar needs more than a plain top edge (\(level.rawValue))")
+        }
+        try check(ScreenSide.top.sideways(dx: -7, dy: 3) == 7 && ScreenSide.left.sideways(dx: 4, dy: -2) == 2, "movement along an edge")
         try check(EdgeGeometry.inCorner(0) && EdgeGeometry.inCorner(0.03) && EdgeGeometry.inCorner(0.99) && !EdgeGeometry.inCorner(0.05) && !EdgeGeometry.inCorner(0.5), "the ends of an edge are corners")
-        print("PASS screen-edge geometry, outer edges with multiple displays, positions, corners and push")
+        print("PASS screen-edge geometry, outer edges with multiple displays, positions, corners, push and the menu bar")
     }
 
     static func sharedDisplayChecks() throws {
