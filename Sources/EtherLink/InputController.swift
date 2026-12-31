@@ -63,7 +63,7 @@ final class InputController: ObservableObject {
     /// Keyboard Mac: when secure input began, to log how long it lasted.
     private var secureSince: TimeInterval?
     /// Keyboard Mac: control went back here only because of secure input, at this time. When it
-    /// ends soon after, with no click or typing here meanwhile, control returns to the other Mac.
+    /// ends soon after, with no click here meanwhile, control returns to the other Mac.
     private var resumeAfterSecure: TimeInterval?
     /// Secure input that ends within this long after taking control back is treated as a blip.
     static let secureResumeWindow: TimeInterval = 60
@@ -589,8 +589,10 @@ final class InputController: ObservableObject {
         if keyboardMac, !remote, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(type) {
             lastClick = ProcessInfo.processInfo.systemUptime; edgeMenuPush.reset()
         }
-        // Clicking or typing here means this Mac is in use again: no automatic return to the other Mac.
-        if keyboardMac, !remote, resumeAfterSecure != nil, [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(type) {
+        // A click here means this Mac is in use again: no automatic return to the other Mac. Typing
+        // does not count: the keyboard is plugged into this Mac, so keys pressed during a blip were
+        // meant for the other Mac.
+        if keyboardMac, !remote, resumeAfterSecure != nil, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(type) {
             resumeAfterSecure = nil
         }
         guard keyboardMac, remote else { return Unmanaged.passUnretained(event) }
