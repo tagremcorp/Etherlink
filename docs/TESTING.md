@@ -46,12 +46,13 @@ With the settings window driven by the same simulated load (125 batches a second
 - Stable signing: an update signed with the same certificate kept its permissions with no re-grant.
 - v0.4.0 screen-edge switching between the two Macs, with 0.4.0 installed on both.
 - v0.4.1 edge switching on a keyboard Mac with three displays: only the display next to the other Mac switches.
+- v0.4.5 on the receiving Mac: reaching for its menu bar no longer returns control by itself, and switching still works.
 - v0.4.2 hiding the local pointer while the other Mac is controlled. In v0.3.3 to v0.4.1 the pointer stayed visible and moved, because macOS only lets the frontmost app hide or freeze it.
 - v0.4.4 CPU use on the receiving Mac while controlled from the other Mac, with the window open: 2.8% of one core on average and 4.4% at most over 45 seconds (2-second averages), with about 30 KB of input arriving per second.
 
 ## Not yet verified on hardware
 
-- v0.4.5 the menu-bar push by feel: that reaching for menus on the receiving Mac no longer returns control, and that a deliberate push up still does. And the control-change history on both Macs.
+- v0.4.5 the control-change history on the keyboard Mac, and reasons sent between two 0.4.5 Macs.
 - Behaviour under sustained fast input (drag and scroll coalescing under real load), and latency.
 - The menu bar controls and window-close behaviour introduced in v0.3.3.
 - v0.4.1 push levels and corner exclusion by feel, and whether the LG reports the same identity to both Macs in PBP mode (automatic detection).
