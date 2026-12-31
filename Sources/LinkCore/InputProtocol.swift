@@ -51,6 +51,8 @@ public struct WireMessage: Codable {
     public var active: Bool?
     /// heartbeat: whether the sender's screen is locked.
     public var locked: Bool?
+    /// heartbeat from the keyboard Mac: secure input turned on (with the app holding it) or off.
+    public var secure: String?
     public init(_ kind: Kind, input: InputPacket? = nil) {
         self.kind = kind; self.input = input
     }
@@ -78,6 +80,7 @@ public struct WireDecoder {
                   message.edge.map({ ScreenSide(rawValue: $0) != nil }) ?? true,
                   message.position.map({ $0.isFinite && (0...1).contains($0) }) ?? true,
                   (message.reason?.count ?? 0) <= 240,
+                  (message.secure?.count ?? 0) <= 240,
                   (message.displays?.count ?? 0) <= 8,
                   message.push.map({ EdgePushLevel(rawValue: $0) != nil }) ?? true else { throw LinkError.invalid("Invalid input message.") }
             lastSequence = message.sequence; result.append(message)

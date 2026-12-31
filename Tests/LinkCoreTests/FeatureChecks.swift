@@ -163,6 +163,11 @@ extension CoreChecks {
         var awake = WireMessage(.heartbeat); awake.active = true; awake.locked = false
         let awakeBack = try roundTrip(awake).first
         try check(awakeBack?.active == true && awakeBack?.locked == false && awakeBack?.kind == .heartbeat, "activity and lock state survive the wire")
+        var secure = WireMessage(.heartbeat); secure.secure = "secure input on in Finder (pid 512)"
+        let secureBack = try roundTrip(secure).first?.secure
+        try check(secureBack == "secure input on in Finder (pid 512)", "secure-input report survives the wire")
+        var longSecure = WireMessage(.heartbeat); longSecure.secure = String(repeating: "x", count: 241)
+        try rejects("oversized secure-input report") { _ = try roundTrip(longSecure) }
         var badPush = WireMessage(.takeControl); badPush.push = "crushing"
         try rejects("unknown push level") { _ = try roundTrip(badPush) }
         var tooMany = WireMessage(.heartbeat); tooMany.displays = Array(repeating: DisplayIdentity(vendor: 1, model: 1, serial: 1), count: 9)

@@ -96,6 +96,21 @@ enum SystemState {
 
     /// The app holding macOS secure keyboard input (a password field, or Terminal's Secure Keyboard
     /// Entry). While it is on, macOS hides keystrokes from EtherLink's event tap on this Mac.
+    /// The app holding secure input, with its process ID and path, for the control log.
+    static func secureInputDetails() -> String {
+        guard let pid = secureInputPID() else { return "unknown app (macOS reports no owner)" }
+        var buffer = [CChar](repeating: 0, count: 4096)
+        let path = proc_pidpath(pid_t(pid), &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : "path unknown"
+        let name = NSRunningApplication(processIdentifier: pid_t(pid))?.localizedName ?? "process"
+        return "\(name) (pid \(pid), \(path))"
+    }
+    static func secureInputPID() -> Int? {
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        defer { IOObjectRelease(root) }
+        guard let users = IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? [[String: Any]] else { return nil }
+        return users.compactMap { $0["kCGSSessionSecureInputPID"] as? Int }.first { $0 > 0 }
+    }
     static func secureInputOwner() -> String? {
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         defer { IOObjectRelease(root) }

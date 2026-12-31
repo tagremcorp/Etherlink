@@ -60,6 +60,13 @@ final class InputController: ObservableObject {
     private let changeLog = Logger(subsystem: "local.EtherLink", category: "control")
     /// Receiving Mac: when the last forwarded click arrived (a menu may be open at the menu bar).
     private var lastClick: TimeInterval = -.infinity
+    /// Keyboard Mac: when secure input began, to log how long it lasted.
+    private var secureSince: TimeInterval?
+    /// Keyboard Mac: control went back here only because of secure input, at this time. When it
+    /// ends soon after, with no click or typing here meanwhile, control returns to the other Mac.
+    private var resumeAfterSecure: TimeInterval?
+    /// Secure input that ends within this long after taking control back is treated as a blip.
+    static let secureResumeWindow: TimeInterval = 60
     private var paired = false
     private var pending = false
     private var controlRequest = UUID()
@@ -251,7 +258,18 @@ final class InputController: ObservableObject {
         let accessibility = AXIsProcessTrusted(), monitoring = CGPreflightListenEventAccess(), secure = IsSecureEventInputEnabled()
         if accessibilityGranted != accessibility { accessibilityGranted = accessibility }
         if monitoringGranted != monitoring { monitoringGranted = monitoring }
-        if secureInputActive != secure { secureInputActive = secure }
+        if secureInputActive != secure { secureInputActive = secure; secureInputChanged(secure) }
+    }
+    /// Keyboard Mac: logs each secure-input change with the app responsible, and tells the other
+    /// Mac so it appears in both logs.
+    private func secureInputChanged(_ on: Bool) {
+        guard keyboardMac else { secureSince = nil; return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let text: String
+        if on { secureSince = now; text = "secure input on in \(SystemState.secureInputDetails())" }
+        else { text = "secure input off" + (secureSince.map { String(format: " after %.0f s", now - $0) } ?? ""); secureSince = nil }
+        record("This Mac: \(text)")
+        if paired { var message = WireMessage(.heartbeat); message.secure = String(text.prefix(240)); send?(message) }
     }
     private func tryEnable() {
         refreshPermissions()
@@ -267,12 +285,22 @@ final class InputController: ObservableObject {
         // event tap, so they would go to the local app instead of the other Mac. The receiving Mac
         // can still type into its own password fields, because posted events are not blocked.
         if secureInputActive && keyboardMac {
-            if remote || pending { returnLocal(why: "secure input turned on in \(SystemState.secureInputOwner() ?? "another app") on this Mac") }
+            if remote || pending {
+                returnLocal(why: "secure input turned on in \(SystemState.secureInputOwner() ?? "another app") on \(localName)")
+                resumeAfterSecure = ProcessInfo.processInfo.systemUptime
+            }
             secureNotice = true
             setStatus("Secure input is on in \(SystemState.secureInputOwner() ?? "another app") on this Mac, so macOS hides its keystrokes. Control stays here until it ends: leave the password field, or turn off Secure Keyboard Entry in Terminal’s menu.")
         } else if secureNotice {
             secureNotice = false
             setStatus("Secure input ended. Ready to switch control.")
+            if let since = resumeAfterSecure, ProcessInfo.processInfo.systemUptime - since < Self.secureResumeWindow,
+               !remote, !pending, paired, roleConfirmed, enabled {
+                resumeAfterSecure = nil
+                toggle(why: "secure input ended")
+                record("Control resumed on \(peerName) after secure input ended")
+                return
+            }
         }
         guard tap == nil else { return }
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
@@ -392,6 +420,7 @@ final class InputController: ObservableObject {
                 }
             }
             if message.active == true, keepAwake, roleConfirmed, !keyboardMac { wake.noteActivity() }
+            if let secure = message.secure, !keyboardMac { record("\(peerName): \(secure)") }
         case .takeControl:
             guard roleConfirmed, !keyboardMac, enabled, AXIsProcessTrusted() else {
                 var denied = WireMessage(.denied)
@@ -463,6 +492,7 @@ final class InputController: ObservableObject {
             return
         }
         if edgePosition == nil { crossDisplay = nil }
+        resumeAfterSecure = nil
         let request = UUID(); controlRequest = request
         pending = true; status = "Requesting control of \(peerName)…"
         var take = WireMessage(.takeControl)
@@ -558,6 +588,10 @@ final class InputController: ObservableObject {
         if type == .mouseMoved, keyboardMac, !remote, !pending { checkEdgeCrossing(event) }
         if keyboardMac, !remote, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(type) {
             lastClick = ProcessInfo.processInfo.systemUptime; edgeMenuPush.reset()
+        }
+        // Clicking or typing here means this Mac is in use again: no automatic return to the other Mac.
+        if keyboardMac, !remote, resumeAfterSecure != nil, [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(type) {
+            resumeAfterSecure = nil
         }
         guard keyboardMac, remote else { return Unmanaged.passUnretained(event) }
         var p = InputPacket(kind: .move)
