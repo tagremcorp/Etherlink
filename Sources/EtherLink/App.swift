@@ -293,7 +293,7 @@ struct SetupView: View {
                                         Text("\(change.time.formatted(date: .omitted, time: .standard))  \(change.text)")
                                             .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
                                     }
-                                    Text("Also in the system log: Console, or log show --last 1d --predicate 'subsystem == \"local.EtherLink\"'").font(.caption2).foregroundStyle(.secondary)
+                                    Text("Also in the system log: Console, or /usr/bin/log show --last 1d --predicate 'subsystem == \"local.EtherLink\"'").font(.caption2).foregroundStyle(.secondary)
                                 }.textSelection(.enabled).padding(.top, 4)
                             }.accessibilityIdentifier("recentChanges")
                         }

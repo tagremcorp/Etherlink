@@ -495,7 +495,7 @@ final class InputController: ObservableObject {
         if enabled { status = keyboardMac ? "Keyboard and mouse control this Mac." : "Ready to receive input." }
     }
     /// Notes a control change in the window's list and in the system log (Console, or
-    /// `log show --predicate 'subsystem == "local.EtherLink"'`). Never called per input event.
+    /// `/usr/bin/log show --predicate 'subsystem == "local.EtherLink"'`). Never called per input event.
     func record(_ text: String) {
         changeLog.notice("\(text, privacy: .public)")
         recentChanges.insert(ControlChange(time: Date(), text: text), at: 0)

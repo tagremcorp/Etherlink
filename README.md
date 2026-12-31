@@ -29,7 +29,7 @@ The monitor is the reference setup, not a requirement. EtherLink works with any 
 - **Full input forwarding:** keys, modifiers, mouse movement, all buttons, dragging and two-axis scrolling, including trackpad momentum. You can type into password fields on the receiving Mac.
 - **Safe failure.** If the link drops, local control returns immediately and any held keys or buttons are released. A heartbeat watchdog catches silent failures within five seconds.
 - **Menu bar icon** with status, switching, sharing on/off and quit. Closing the window keeps EtherLink running.
-- **Switch history.** Every change of control is recorded with its reason (shortcut, screen edge, lost connection, secure input and so on): the last one in the menu, the last 20 under **Recent control changes** in the window, and all of them in the system log (`log show --last 1d --predicate 'subsystem == "local.EtherLink"'`). Keystrokes are never logged.
+- **Switch history.** Every change of control is recorded with its reason (shortcut, screen edge, lost connection, secure input and so on): the last one in the menu, the last 20 under **Recent control changes** in the window, and all of them in the system log (`/usr/bin/log show --last 1d --predicate 'subsystem == "local.EtherLink"'`). Keystrokes are never logged.
 - While you control the other Mac, the local pointer is hidden and held at the right-hand edge of the desktop so it does not wander across your displays. Hiding the pointer from a background app uses a window-server setting that is not part of the public macOS SDK; if a macOS version drops it, the pointer stays visible at that edge.
 
 ## Requirements
